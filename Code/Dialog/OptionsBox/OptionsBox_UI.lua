@@ -107,7 +107,6 @@ do -- Option
                         :fontObject(UIFont.UIFontObjectNormal16)
                         :textColor(GenericEnum.UIColorRGB.WHITE_FONT_COLOR)
                         :textVerticalSpacing(1.5)
-                        :alpha(0.5)
                 })
                     :id("ContainerFrame", id)
                     :frameLevel(2)
@@ -139,7 +138,7 @@ do -- Options Box
     local CONTENT_SPACING = 8
 
     local function OnOptionUpdate(element, index, value)
-        GossipOptionBase.OnOptionUpdate(element, index, value, true)
+        GossipOptionBase.OnOptionUpdate(element, index, value, true, true)
         element:SetHighlighted(false)
         element:UpdateButtonState()
         element:UpdateAnimation()

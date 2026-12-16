@@ -1,13 +1,16 @@
 local env = select(2, ...)
 local Config = env.Config
 local L = env.L
+local CallbackRegistry = env.modules:Import("packages\\callback-registry")
 local Sound = env.modules:Import("packages\\sound")
 local UICSharedMixin = env.modules:Import("packages\\uic-sharedmixin")
 local InputHandler = env.modules:Import("packages\\input-handler")
+local Dialog_Preload = env.modules:Import("@\\Dialog\\Preload")
 local SharedUtil = env.modules:Import("@\\Dialog\\SharedUtil")
 local ControlCenter_Preload = env.modules:Import("@\\Dialog\\ControlCenter\\Preload")
 local ControlCenter_DataProvider = env.modules:Import("@\\Dialog\\ControlCenter\\DataProvider")
 local ControlCenter = env.modules:Import("@\\Dialog\\ControlCenter")
+local Dialog_TextToSpeech = env.modules:Import("@\\Dialog\\TextToSpeech")
 local DialogFrame = env.modules:Await("@\\Dialog\\DialogFrame")
 local GossipOptionBase = env.modules:New("@\\Dialog\\DialogFrame\\Widgets\\GossipOptionBase")
 
@@ -38,7 +41,14 @@ do -- Option
         self:HookButtonStateChange(self.UpdateAnimation)
         self:HookEnableChange(self.UpdateAnimation)
         self:HookClick(self.OnClick)
+        CallbackRegistry.Add("Dialog.PlayerVoiceChanged", function(_, optionType, optionKey)
+            if self.optionType == optionType and self.optionKey == optionKey then self:UpdateButtonState() end
+        end)
         self:UpdateAnimation()
+    end
+
+    function OptionMixin:IsPushed()
+        return UICSharedMixin.ButtonMixin.IsPushed(self) or (self.optionType ~= nil and Dialog_TextToSpeech.IsPlayerVoicePlaying(self.optionType, self.optionKey))
     end
 
     function OptionMixin:OnClick()
@@ -135,22 +145,29 @@ do -- Group
         self.OptionListFrame:SetData(data)
     end
 
-    function GossipOptionBase.OnOptionUpdate(element, index, value, alternate)
+    function GossipOptionBase.OnOptionUpdate(element, index, value, alternate, darkBackground)
         local optionIndex = value.dialogOptionIndex
         local showOptionIndex = optionIndex and InputHandler.GetInputDevice() == InputHandler.Enum.InputDevices.KBM
         local name = alternate and value.alternateName or value.name
-        local questLevel = value.questInfo and value.questInfo.questLevel
+        local questInfo = value.questInfo
+        local questLevel = questInfo and questInfo.questLevel
+        local sublabelText
+        if Config.DBGlobal:GetVariable("ShowQuestLevel") and questLevel and questLevel > 0 then
+            local isDark = darkBackground or Config.DBGlobal:GetVariable("Theme") == env.Enum.Theme.Dark
+            local colorCode = Dialog_Preload.GetQuestLevelColorCode(questInfo.questID, questLevel, isDark)
+            sublabelText = format(L["DIALOG_QUEST_LEVEL"], questLevel)
+            if colorCode then sublabelText = colorCode .. sublabelText .. "|r" end
+        end
 
-        element:SetSublabelText(Config.DBGlobal:GetVariable("ShowQuestLevel") and questLevel and questLevel > 0 and format(L["DIALOG_QUEST_LEVEL"], questLevel) or nil)
+        element:SetSublabelText(sublabelText)
         element:SetText((showOptionIndex and optionIndex .. ". " or "") .. name)
         element:SetImage(value.contextIcon or value.icon)
-        element:SetTrivial(value.questInfo and value.questInfo.questIsTrivial)
-        element:SetPushed(false)
-        element:UpdateButtonState()
-
+        element:SetTrivial(questInfo and questInfo.questIsTrivial)
         element.optionType = value.optionType
         element.optionKey = value.optionKey
-        element.questInfo = value.questInfo
+        element.questInfo = questInfo
+        element:SetPushed(false)
+        element:UpdateButtonState()
         if GameTooltip:IsShown() and GameTooltip:IsOwned(element) then
             element:Option_OnLeave()
             element:Option_OnEnter()

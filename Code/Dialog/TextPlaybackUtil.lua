@@ -10,12 +10,14 @@ local gsub = string.gsub
 local byte = string.byte
 local find = string.find
 local format = string.format
+local match = string.match
 local sub = string.sub
 local floor = math.floor
 local max = math.max
 local min = math.min
 local tonumber = tonumber
 local type = type
+local concat = table.concat
 
 
 local TEXT_PLAYBACK_INTERVAL = 0.05
@@ -122,23 +124,189 @@ function TextPlaybackUtil.ShouldSplitParagraphs()
     return Config.DBGlobal:GetVariable("Immersive_SplitParagraphs")
 end
 
-function TextPlaybackUtil.SplitText(text, splitParagraphs)
-    if not text or type(text) ~= "string" then return end
+local function ReplaceText(text, sourceIndices, pattern, replacement)
+    if not sourceIndices then return (gsub(text, pattern, replacement)) end
 
-    text = gsub(text, " %s+", " ")
-    text = gsub(text, "|c%x%x%x%x%x%x%x%x", "")
-    text = gsub(text, "|r", "")
-    text = splitParagraphs and gsub(text, "\n+", "\n") or gsub(text, "([\\.|>|<|!|?|\n])%s+", "%1\n")
-
-    local lines = {}
-    for segment in gmatch(text, "[^\n]+") do
-        segment = gsub(segment, "^%s*(.-)%s*$", "%1")
-        if segment ~= "" then
-            lines[#lines + 1] = segment
+    local indices, offset = {}, 1
+    local function AppendIndices(lastIndex)
+        for index = offset, lastIndex do
+            indices[#indices + 1] = sourceIndices[index] or index
         end
     end
 
-    return lines
+    local result = gsub(text, "()(" .. pattern .. ")()", function(startIndex, segment, endIndex)
+        local value = type(replacement) == "function" and replacement(segment) or replacement
+        AppendIndices(startIndex + #value - 1)
+        offset = endIndex
+        return value
+    end)
+    AppendIndices(#text)
+    return result, indices
+end
+
+local function BreakAfterPunctuation(segment)
+    return sub(segment, 1, 1) .. "\n"
+end
+
+local function FormatStoryLine(segment, sourceIndices, sourceOffset, emoteColorCode, isInEmote)
+    local parts, indices = {}, {}
+    local textIndex = 0
+    local hasEmoteColor = false
+    for index = 1, #segment do
+        local character = sub(segment, index, index)
+        if character == "<" or character == ">" then
+            isInEmote = character == "<"
+        else
+            if isInEmote ~= hasEmoteColor then
+                local colorCode = isInEmote and emoteColorCode or "|r"
+                parts[#parts + 1] = colorCode
+                textIndex = textIndex + #colorCode
+                hasEmoteColor = isInEmote
+            end
+            parts[#parts + 1] = character
+            textIndex = textIndex + 1
+            indices[textIndex] = sourceIndices[sourceOffset + index]
+        end
+    end
+
+    indices.lastTextIndex = textIndex
+    if hasEmoteColor then parts[#parts + 1] = "|r" end
+    return gsub(concat(parts), "%.%.%.", "…"), indices, isInEmote
+end
+
+function TextPlaybackUtil.SplitText(text, splitParagraphs, storyEmoteColorCode)
+    if not text or type(text) ~= "string" then return end
+
+    local sourceIndices = storyEmoteColorCode and {} or nil
+    text, sourceIndices = ReplaceText(text, sourceIndices, " %s+", " ")
+    text, sourceIndices = ReplaceText(text, sourceIndices, "|c%x%x%x%x%x%x%x%x", "")
+    text, sourceIndices = ReplaceText(text, sourceIndices, "|r", "")
+    if splitParagraphs then
+        text, sourceIndices = ReplaceText(text, sourceIndices, "\n+", "\n")
+    else
+        text, sourceIndices = ReplaceText(text, sourceIndices, "[\\.|>|<|!|?|\n]%s+", BreakAfterPunctuation)
+    end
+
+    local lines = {}
+    local lineSourceIndices = storyEmoteColorCode and {} or nil
+    local isInEmote = false
+    for offset, line in gmatch(text, "()([^\n]+)") do
+        local firstIndex, segment = match(line, "^%s*()(.-)%s*$")
+        if storyEmoteColorCode then
+            local indices
+            segment, indices, isInEmote = FormatStoryLine(segment, sourceIndices, offset + firstIndex - 2, storyEmoteColorCode, isInEmote)
+            lineSourceIndices[#lines + 1] = segment ~= "" and indices or nil
+        end
+        if segment ~= "" then lines[#lines + 1] = segment end
+    end
+
+    return lines, lineSourceIndices
+end
+
+do --Plain text
+    local TEXT_ESCAPE_PATTERNS = {
+        A = "^|A.-|a()",
+        H = "^|H.-|h()",
+        T = "^|T.-|t()",
+        c = "^|c%x%x%x%x%x%x%x%x()",
+        h = "^|h()",
+        r = "^|r()",
+        W = "^|W()",
+        w = "^|w()"
+    }
+
+    function TextPlaybackUtil.GetPlainTextWithSourceIndices(text)
+        local parts, indices = {}, {}
+        local function Append(part, startIndex)
+            parts[#parts + 1] = part
+            for index = startIndex, startIndex + #part - 1 do
+                indices[#indices + 1] = index
+            end
+        end
+
+        local offset = 1
+        while offset <= #text do
+            local escapeIndex = find(text, "|", offset, true) or #text + 1
+            if escapeIndex > offset then Append(sub(text, offset, escapeIndex - 1), offset) end
+            if escapeIndex > #text then break end
+
+            local escape = sub(text, escapeIndex + 1, escapeIndex + 1)
+            local pattern = TEXT_ESCAPE_PATTERNS[escape]
+            local nextIndex = pattern and match(text, pattern, escapeIndex)
+            if escape == "c" and not nextIndex then nextIndex = match(text, "^|cn[^|]-:()", escapeIndex) end
+
+            if escape == "n" then
+                Append("\n", escapeIndex)
+                nextIndex = escapeIndex + 2
+            elseif escape == "|" then
+                Append("||", escapeIndex)
+                nextIndex = escapeIndex + 2
+            elseif not nextIndex then
+                Append("|", escapeIndex)
+                nextIndex = escapeIndex + 1
+            end
+            offset = nextIndex
+        end
+
+        return concat(parts), indices
+    end
+end
+
+do --Sentence ranges
+    local SENTENCE_ENDINGS = { ["."] = true, ["!"] = true, ["?"] = true, ["…"] = true }
+    local CJK_SENTENCE_ENDINGS = { ["。"] = true, ["！"] = true, ["？"] = true }
+    local SENTENCE_CLOSERS = {
+        ['"'] = true,
+        ["'"] = true,
+        [")"] = true,
+        ["]"] = true,
+        [">"] = true,
+        ["”"] = true,
+        ["’"] = true,
+        ["»"] = true,
+        ["」"] = true,
+        ["』"] = true,
+        ["）"] = true
+    }
+
+    local function AddSentenceRange(ranges, text, startIndex, endIndex)
+        if startIndex > endIndex then return end
+
+        startIndex = find(text, "%S", startIndex)
+        if not startIndex or startIndex > endIndex then return end
+
+        local length = find(sub(text, startIndex, endIndex), "%S%s*$")
+        ranges[#ranges + 1] = { startIndex = startIndex, endIndex = startIndex + length - 1 }
+    end
+
+    function TextPlaybackUtil.GetSentenceRanges(text)
+        local ranges = {}
+        local startIndex, endIndex = 1, nil
+        local hasCJKEnding = false
+
+        for index, character, nextIndex in gmatch(text, "()([%z\1-\127\194-\244][\128-\191]*)()") do
+            if character == "\n" or character == "\r" then
+                AddSentenceRange(ranges, text, startIndex, index - 1)
+                startIndex, endIndex, hasCJKEnding = nextIndex, nil, false
+            elseif SENTENCE_ENDINGS[character] or CJK_SENTENCE_ENDINGS[character] then
+                endIndex = nextIndex - 1
+                hasCJKEnding = hasCJKEnding or CJK_SENTENCE_ENDINGS[character]
+            elseif endIndex then
+                if SENTENCE_CLOSERS[character] then
+                    endIndex = nextIndex - 1
+                else
+                    if hasCJKEnding or find(character, "%s") then
+                        AddSentenceRange(ranges, text, startIndex, endIndex)
+                        startIndex = index
+                    end
+                    endIndex, hasCJKEnding = nil, false
+                end
+            end
+        end
+
+        AddSentenceRange(ranges, text, startIndex, #text)
+        return ranges
+    end
 end
 
 function TextPlaybackUtil.CreateState(text, playbackSpeed)
@@ -182,7 +350,7 @@ function TextPlaybackUtil.Update(state, elapsed)
 end
 
 function TextPlaybackUtil.CreateAlphaGradientState(text, playbackSpeed, firstFrameCallback)
-    AlphaGradientFirstFrameTimer:Stop()
+    if firstFrameCallback then AlphaGradientFirstFrameTimer:Stop() end
 
     return {
         text               = text,

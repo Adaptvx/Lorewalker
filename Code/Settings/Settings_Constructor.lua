@@ -50,6 +50,7 @@ function WidgetMixin:OnLoad(widgetInfo, root, tab)
     self.__children = {}
     self.__handlerDisableWhen = disableWhen
     self.__handlerShowWhen = showWhen
+    self.__defaultValue = widgetInfo.defaultValue
     self.__tab = tab
     self.__widgetType = widgetType
     self.__isTransparent = widgetTransparent
@@ -105,6 +106,7 @@ function WidgetMixin:Refresh(force)
     end
 
     if not self.__widgetRefreshHandler then return end
+    if force and self.__key then self:PullDBKeyToLocalValue() end
     self.__widgetRefreshHandler(self, force)
 end
 
@@ -121,7 +123,7 @@ function WidgetMixin:SetDBKey(key)
 end
 
 function WidgetMixin:GetDBKey()
-    return self.__key
+    return ResolveValueThatIsFunctionOrValue(self.__key)
 end
 
 function WidgetMixin:SetUserInteractableObject(widget)
@@ -135,12 +137,14 @@ end
 function WidgetMixin:PushLocalValueToDBKey()
     if self.__currentValue == nil then return end
 
-    Config.DBGlobal:SetVariable(self.__key, self.__currentValue)
+    Config.DBGlobal:SetVariable(self:GetDBKey(), self.__currentValue)
+    CallbackRegistry.Trigger("Setting.ValueChanged")
     CallbackRegistry.Trigger("Setting.Refresh")
 end
 
 function WidgetMixin:PullDBKeyToLocalValue()
-    local dbValue = Config.DBGlobal:GetVariable(self.__key)
+    local dbValue = Config.DBGlobal:GetVariable(self:GetDBKey())
+    if dbValue == nil then dbValue = ResolveValueThatIsFunctionOrValue(self.__defaultValue) end
     self.__currentValue = dbValue
 end
 
@@ -247,7 +251,14 @@ do -- Container
 
         widget.__isNested = isNested
         widget:SetSubcontainer(isNested)
-        widget.Title:SetText(name)
+        widget.Title:SetText(ResolveValueThatIsFunctionOrValue(name))
+
+        if type(name) == "function" then
+            widget:SetRefreshHandler(function(self)
+                local title = name()
+                if self.Title:GetText() ~= title then self.Title:SetText(title) end
+            end)
+        end
 
         return widget, widget.Content
     end
@@ -302,6 +313,7 @@ do -- Range
         self.__lastValue = value
         if value ~= previousValue then
             Config.DBGlobal:SetVariable(self:GetDBKey(), value)
+            CallbackRegistry.Trigger("Setting.ValueChanged")
         end
         self:GetRange():SetValue(value)
         self.__isRefreshingRange = false
@@ -555,6 +567,7 @@ do -- Selection Menu
         end
 
         self:GetSelectionMenuButton():SetValue(value, true)
+        self.__lastValue = self:GetLocalValue()
     end
 
     local function SelectionMenu_OnValueChanged(self, value)

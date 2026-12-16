@@ -3,6 +3,7 @@ local L = env.L
 local Config = env.Config
 local CallbackRegistry = env.modules:Import("packages\\callback-registry")
 local GenericEnum = env.modules:Import("packages\\generic-enum")
+local SavedVariables = env.modules:Import("packages\\saved-variables")
 local UIAnim = env.modules:Import("packages\\ui-anim")
 local HideUI = env.modules:Import("@\\HideUI")
 
@@ -40,6 +41,12 @@ function ExperienceBarMixin:OnLoad()
     self:RegisterEvent("PLAYER_LEVEL_UP")
 
     CallbackRegistry.Add("HideUI.VisibilityChanged", function() self:Update() end)
+    CallbackRegistry.Add("ControlCenter.ModeChanged", function() self:Update() end)
+    for _, mode in pairs(env.Enum.Mode) do
+        SavedVariables.OnChange("LorewalkerDB_Global", Config.GetEffectsKey("HideUI_ShowExperienceBar", mode), function()
+            if Config.DBGlobal:GetVariable("ActiveMode") == mode then self:Update() end
+        end)
+    end
     CallbackRegistry.Add("WoWClient.OnUIScaleChanged", function() self:_Render() end)
 
     self:Update(true)
@@ -187,7 +194,7 @@ end
 function ExperienceBarMixin:Update(instant, newLevel)
     local level = UnitLevel("player")
     local maxXP = UnitXPMax("player")
-    local shouldShow = HideUI.isHidden and (newLevel or level) < GetMaxPlayerLevel() and maxXP > 0
+    local shouldShow = HideUI.isHidden and Config.GetEffectsVariable("HideUI_ShowExperienceBar") and (newLevel or level) < GetMaxPlayerLevel() and maxXP > 0
 
     local progress = maxXP > 0 and min(max(UnitXP("player") / maxXP, 0), 1) or 0
     local value = level + progress

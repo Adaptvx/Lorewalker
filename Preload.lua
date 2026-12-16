@@ -11,8 +11,8 @@ local WoWClient = env.modules:Import("packages\\wow-client")
 env.NAME = "Lorewalker"
 env.ICON = Path.Root .. "\\Art\\Icons\\Logo"
 env.ICON_ALT = Path.Root .. "\\Art\\Icons\\Logo-White"
-env.VERSION_STRING = "Beta 9"
-env.VERSION_NUMBER = 000009
+env.VERSION_STRING = "Beta 10"
+env.VERSION_NUMBER = 000010
 env.DEBUG_MODE = false
 
 
@@ -39,10 +39,11 @@ do
         Story     = 3
     }
     Enum.CameraEffectsPreset = {
-        None     = 1,
-        Full     = 2,
-        Balanced = 3,
-        Custom   = 4
+        None      = 1,
+        Cinematic = 2,
+        Full      = 3,
+        Balanced  = 4,
+        Custom    = 5
     }
     Enum.Actions = {
         Confirm        = 1,
@@ -140,6 +141,29 @@ do
     local NAME_LOCAL_PERSISTENT = "LorewalkerDB_Local_Persistent"
 
     ---@format disable
+    local EFFECTS_DEFAULTS = {
+        HideUI                                             = false,
+        HideUI_ShowExperienceBar                           = true,
+        CameraEffectsPreset                                = Enum.CameraEffectsPreset.None,
+        CameraEffects_Zoom                                 = 5,
+        CameraEffects_ShowVignette                         = false,
+        CameraEffects_PitchLimit                           = 15,
+        CameraEffects_Fov                                  = 60,
+        CameraEffects_Pan                                  = 0,
+        CameraEffects_ShoulderOffset                       = 1.5,
+        CameraEffects_HeadMovementStrength                 = 1,
+        CameraEffects_FocusInteractTarget                  = false,
+        CameraEffects_FocusInteractTargetPitchStrength     = 0.5,
+        CameraEffects_FocusInteractTargetYawStrength       = 0.5,
+        CameraEffects_ZoomEnabled                          = false,
+        CameraEffects_PitchLimitEnabled                    = false,
+        CameraEffects_FovEnabled                           = false,
+        CameraEffects_PanEnabled                           = false,
+        CameraEffects_ShoulderOffsetEnabled                = false,
+        CameraEffects_HeadMovementStrengthEnabled          = false,
+        CameraEffects_FocusInteractTargetPitchStrengthEnabled = false,
+        CameraEffects_FocusInteractTargetYawStrengthEnabled = false,
+    }
     local DB_GLOBAL_DEFAULTS            = {
         lastLoadedVersion = nil,
         fontPath = nil,
@@ -178,36 +202,40 @@ do
         LockFramePositions                                 = false,
         ConfirmUseInteractKey                              = false,
 
-        HideUI                                             = false,
-        CameraEffectsPreset                                = Enum.CameraEffectsPreset.None,
-        CameraEffects_Zoom                                 = 5,
-        CameraEffects_ShowVignette                         = false,
-        CameraEffects_PitchLimit                           = 15,
-        CameraEffects_Fov                                  = 60,
-        CameraEffects_Pan                                  = 0,
-        CameraEffects_ShoulderOffset                       = 1.5,
-        CameraEffects_HeadMovementStrength                 = 1,
-        CameraEffects_FocusInteractTarget                  = false,
-        CameraEffects_FocusInteractTargetPitchStrength     = 0.5,
-        CameraEffects_FocusInteractTargetYawStrength       = 0.5,
-        CameraEffects_ZoomEnabled                          = false,
-        CameraEffects_PitchLimitEnabled                    = false,
-        CameraEffects_FovEnabled                           = false,
-        CameraEffects_PanEnabled                           = false,
-        CameraEffects_ShoulderOffsetEnabled                = false,
-        CameraEffects_HeadMovementStrengthEnabled          = false,
-        CameraEffects_FocusInteractTargetPitchStrengthEnabled = false,
-        CameraEffects_FocusInteractTargetYawStrengthEnabled = false,
+        Effects = {
+            [Enum.Mode.Classic]   = EFFECTS_DEFAULTS,
+            [Enum.Mode.Immersive] = EFFECTS_DEFAULTS,
+            [Enum.Mode.Story]     = Mixin({}, EFFECTS_DEFAULTS, {
+                HideUI = true,
+                CameraEffectsPreset = Enum.CameraEffectsPreset.Cinematic,
+            }),
+        },
 
-        TextPlayback                                       = false,
-        TextPlayback_Classic                               = true,
-        TextPlayback_Immersive                             = true,
+        TextPlayback                                       = true,
+        TextPlayback_Classic                               = false,
+        TextPlayback_Immersive                             = false,
+        TextPlayback_Story                                 = true,
         TextPlayback_Speed                                 = 1,
         TextPlayback_AutoProgress                          = true,
         TextPlayback_AutoProgressDelay                     = 1,
         TextPlayback_PunctuationPausing                    = true,
         TextPlayback_AutoClose                             = true,
         TextPlayback_ContentPreviewAlpha                   = .5,
+
+        TextToSpeech                                       = false,
+        TextToSpeech_Autoplay                              = false,
+        TextToSpeech_AudioDucking                          = false,
+        TextToSpeech_DefaultVoice                          = { voiceID = -1, rate = 0, volume = 100 },
+        TextToSpeech_Overrides                             = {},
+        TextToSpeech_FilterRace                            = 0,
+        TextToSpeech_FilterGender                          = 0,
+        TextToSpeech_FilterZone                            = 0,
+        TextToSpeech_FilterEmote                           = false,
+        TextToSpeech_PlayerVoice                           = false,
+        TextToSpeech_PlayerVoice_DefaultVoice              = { voiceID = -1, rate = 0, volume = 100 },
+        TextToSpeech_PlayerVoice_Overrides                 = {},
+        TextToSpeech_PlayerVoice_FilterRace                = 0,
+        TextToSpeech_PlayerVoice_FilterGender              = 0,
 
         ForceGossip                                        = false,
         ShowQuestLevel                                     = WoWClient.IS_FOREVER or WoWClient.IS_CLASSIC_ERA,
@@ -225,6 +253,14 @@ do
     ---@format enable
 
     local DB_GLOBAL_MIGRATION           = {}
+
+    function Config.GetEffectsKey(key, mode)
+        return { "Effects", mode or Config.DBGlobal:GetVariable("ActiveMode"), key }
+    end
+
+    function Config.GetEffectsVariable(key, mode)
+        return Config.DBGlobal:GetVariable(Config.GetEffectsKey(key, mode))
+    end
 
     function Config.LoadDB()
         if LorewalkerDB_Global and LorewalkerDB_Global.lastLoadedVersion == env.VERSION_NUMBER then

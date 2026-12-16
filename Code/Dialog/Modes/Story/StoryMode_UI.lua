@@ -3,6 +3,7 @@ local GenericEnum = env.modules:Import("packages\\generic-enum")
 local UIFont = env.modules:Import("packages\\ui-font")
 local UIKit = env.modules:Import("packages\\ui-kit")
 local Frame, LayoutGrid, LayoutHorizontal, LayoutVertical, Text, ScrollContainer, LazyScrollContainer, ScrollBar, ScrollContainerEdge, Input, LinearSlider, HitRect, List, SecureButton, ModelScene = unpack(UIKit.UI.Frames)
+local Dialog_UIWidgets = env.modules:Import("@\\Dialog\\UIWidgets")
 local StoryMode_Preload = env.modules:Import("@\\Dialog\\Modes\\Story\\Preload")
 local StoryMode_UI = env.modules:New("@\\Dialog\\Modes\\Story\\UI")
 
@@ -115,7 +116,6 @@ do -- LWStoryDialogBox
                         :id("ContentText", id)
                         :size(UIKit.UI.P_FILL, UIKit.UI.FIT)
                         :point(UIKit.Enum.Point.Center)
-                        :ignoreParentAlpha(true)
                         :fontObject(UIFont.UIFontObjectNormal18)
                         :textColor(GenericEnum.UIColorRGB.WHITE_FONT_COLOR)
                         :textJustifyH("CENTER")
@@ -166,5 +166,34 @@ do -- LWStoryDialogBox
     frame.Arrow = UIKit.GetElementById("Arrow", id)
 
     LWStoryDialogBox = frame
+end
+
+do --LWStoryModeControls
+    local name = "LWStoryModeControls"
+    local id = "LWStoryModeControls"
+    local BUTTON_SIZE = 40
+
+    local frame = LayoutHorizontal(name, {
+            Dialog_UIWidgets.SettingsButton(name .. ".SettingButton")
+                :id("SettingButton", id)
+                :size(BUTTON_SIZE, BUTTON_SIZE),
+
+            Dialog_UIWidgets.TTSButton(name .. ".TTSButton")
+                :id("TTSButton", id)
+                :size(BUTTON_SIZE, BUTTON_SIZE)
+        })
+        :parent(LWParent)
+        :frameStrata(UIKit.Enum.FrameStrata.Fullscreen)
+        :point(UIKit.Enum.Point.TopLeft)
+        :position(12, -12)
+        :size(UIKit.UI.FIT, UIKit.UI.FIT)
+        :layoutSpacing(4)
+        :_Render()
+
+    frame.TTSButton = UIKit.GetElementById("TTSButton", id)
+    frame.SettingButton = UIKit.GetElementById("SettingButton", id)
+    frame:Hide()
+
+    LWStoryModeControls = frame
 end
 

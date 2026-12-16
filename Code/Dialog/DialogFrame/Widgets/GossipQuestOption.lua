@@ -53,8 +53,7 @@ do -- Option
                         :textJustifyV("MIDDLE")
                         :fontObject(UIFont.ParchmentOptionText)
                         :textColor(DialogFrame_Preload.TextColorPrimary)
-                        :textVerticalSpacing(1.5)
-                        :alpha(0.5),
+                        :textVerticalSpacing(1.5),
 
                     Text(name .. ".Label")
                         :id("Label", id)

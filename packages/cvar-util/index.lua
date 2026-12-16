@@ -45,6 +45,15 @@ function CVarUtil.RemoveFromTemporaryList(temporaryType, name)
     end
 end
 
+function CVarUtil.ResetTemporaryCVar(temporaryType, name)
+    local list = LIST_LOOKUP[temporaryType]
+    local value = list and list[name]
+    if value ~= nil then
+        SetCVar(name, value)
+        list[name] = nil
+    end
+end
+
 function CVarUtil.WashList(temporaryType)
     local list = LIST_LOOKUP[temporaryType]
     if list then

@@ -5,10 +5,10 @@ local CallbackRegistry = env.modules:Import("packages\\callback-registry")
 local SavedVariables = env.modules:Import("packages\\saved-variables")
 local UIAnim = env.modules:Import("packages\\ui-anim")
 local ControlCenter = env.modules:Import("@\\Dialog\\ControlCenter")
+local ControlCenter_Preload = env.modules:Import("@\\Dialog\\ControlCenter\\Preload")
 local ControlCenter_ContextIcon = env.modules:Import("@\\Dialog\\ControlCenter\\ContextIcon")
 local DialogFrame = env.modules:Import("@\\Dialog\\DialogFrame")
 local SharedUtil = env.modules:Import("@\\Dialog\\SharedUtil")
-local OptionsBox = env.modules:New("@\\Dialog\\OptionsBox")
 
 local Mixin = Mixin
 local ipairs = ipairs
@@ -16,16 +16,10 @@ local wipe = wipe
 local max = math.max
 local min = math.min
 
-OptionsBox.Enum = {
-    OptionType = {
-        Goodbye = "Goodbye"
-    }
-}
-
 local GOODBYE_OPTION = {
     name = L["GOODBYE"],
     contextIcon = ControlCenter_ContextIcon.TexDef.GossipExit.path,
-    optionType = OptionsBox.Enum.OptionType.Goodbye,
+    optionType = ControlCenter_Preload.Enum.OptionType.Goodbye,
     optionKey = 0
 }
 
@@ -149,11 +143,7 @@ function OptionsBoxMixin:SelectPreviousOption()
 end
 
 function OptionsBoxMixin:ConfirmSelection()
-    if not self:IsActive() then return false end
-    if self.isSelectingOption then return true end
-    if not self.selectedElement then return false end
-    self.selectedElement:OnClick()
-    return true
+    return self:SelectDialogOption(self.selectedIndex or 1)
 end
 
 function OptionsBoxMixin:SelectDialogOption(optionIndex)

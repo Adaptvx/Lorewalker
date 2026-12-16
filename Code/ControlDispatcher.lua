@@ -4,6 +4,7 @@ local CallbackRegistry = env.modules:Import("packages\\callback-registry")
 local InputHandler = env.modules:Import("packages\\input-handler")
 local ControlCenter = env.modules:Import("@\\Dialog\\ControlCenter")
 local DialogFrame = env.modules:Import("@\\Dialog\\DialogFrame")
+local Dialog_TextToSpeech = env.modules:Import("@\\Dialog\\TextToSpeech")
 local Modes_ModeHandler = env.modules:Import("@\\Dialog\\Modes\\ModeHandler")
 local ControlDispatcher = env.modules:New("@\\ControlDispatcher")
 
@@ -67,7 +68,20 @@ local function HandleOptionsBoxAction(handler)
     return false
 end
 
+local function SetPushedDialogOption(element)
+    ControlDispatcher.pushedDialogOption = element
+    if not element then return end
+
+    element:SetPushed(true)
+    element:UpdateButtonState()
+end
+
 local function HandleConfirmAction()
+    if Dialog_TextToSpeech.IsPlayerVoicePlaying() then
+        InputHandler.BlockKeyEvent()
+        return true
+    end
+
     if LWDialogFrame.textPlaybackState then
         LWDialogFrame:StopTextPlayback()
         InputHandler.BlockKeyEvent()
@@ -77,7 +91,15 @@ local function HandleConfirmAction()
     local result = HandleOptionsBoxAction(LWOptionsBox.ConfirmSelection)
     if result ~= nil then return result end
 
-    if LWDialogFrame:ConfirmGossipSelection() or LWDialogFrame:ConfirmQuestSelection() then
+    local option = LWDialogFrame:GetConfirmGossipOption()
+    if option then
+        SetPushedDialogOption(option)
+        ControlCenter.SelectGossipOption(option.optionType, option.optionKey)
+        InputHandler.BlockKeyEvent()
+        return true
+    end
+
+    if LWDialogFrame:ConfirmQuestSelection() then
         InputHandler.BlockKeyEvent()
         return true
     end
@@ -140,11 +162,13 @@ local function HandleScrollUpAction()
 end
 
 local function HandleSelectDialogOptionAction(optionIndex)
+    if Dialog_TextToSpeech.IsPlayerVoicePlaying() then return true end
+
     if IsOptionsBoxShown() then
         return LWOptionsBox:SelectDialogOption(optionIndex)
     end
 
-    ControlDispatcher.pushedDialogOption = LWDialogFrame:SetDialogOptionPushed(optionIndex, true)
+    SetPushedDialogOption(LWDialogFrame:GetDialogOptionElement(optionIndex))
 
     if ControlCenter.SelectDialogOption(optionIndex) then return true end
 
@@ -227,6 +251,10 @@ local STORY_ACTIONS = {
             DialogFrame.RequestCloseSession()
             return true
         end,
+        block = true,
+    },
+    [env.Enum.Actions.PreviousDialog]  = {
+        handler = LWStoryDialogBox.PreviousDialog,
         block = true,
     },
     [env.Enum.Actions.NextDialog]  = {

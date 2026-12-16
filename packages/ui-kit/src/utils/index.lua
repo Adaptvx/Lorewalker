@@ -6,6 +6,10 @@ local UIKit_Utils = env.modules:New("packages\\ui-kit\\utils")
 local tinsert = table.insert
 local wipe = wipe
 
+function UIKit_Utils:GetLayoutParent(frame)
+    return frame.uk_layoutParent or frame:GetParent()
+end
+
 function UIKit_Utils:CalculateRelativePercentage(relativeTo, percentage, operator, delta, frame)
     if type(delta) == "function" then
         delta = delta(frame)

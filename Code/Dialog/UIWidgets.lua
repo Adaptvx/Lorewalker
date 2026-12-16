@@ -14,6 +14,7 @@ local UICCommon = env.modules:Import("packages\\uic-common")
 local InputHandler = env.modules:Import("packages\\input-handler")
 local SharedUtil = env.modules:Import("@\\Dialog\\SharedUtil")
 local Dialog_Preload = env.modules:Import("@\\Dialog\\Preload")
+local Dialog_TextToSpeech = env.modules:Await("@\\Dialog\\TextToSpeech")
 local Dialog_UIWidgets = env.modules:New("@\\Dialog\\UIWidgets")
 
 local Mixin = Mixin
@@ -341,8 +342,6 @@ do -- Settings Button
         UISettingsButton_Disabled    = ATLAS{ left = 96 / 128, right = 128 / 128, top = 0 / 32, bottom = 32 / 32 }
     }
     local ICON_SIZE = UIKit.Define.Percentage{ value = 78 }
-    local ICON_Y = 0
-    local ICON_Y_HIGHLIGHTED = 0
     local ICON_Y_PUSHED = -1
     local ICON_ENABLED_ALPHA = 1
     local ICON_DISABLED_ALPHA = 0.5
@@ -361,25 +360,23 @@ do -- Settings Button
     function SettingsButtonMixin:UpdateAnimation()
         local enabled = self:IsEnabled()
         local buttonState = self:GetButtonState()
+        local texture = nil
+        local iconY = 0
 
         if not enabled then
-            self.Icon:background(UIDEF.UISettingsButton_Disabled)
-            self.Icon:ClearAllPoints()
-            self.Icon:SetPoint("CENTER", self, "CENTER", 0, ICON_Y)
-        elseif buttonState == "NORMAL" then
-            self.Icon:background(UIDEF.UISettingsButton)
-            self.Icon:ClearAllPoints()
-            self.Icon:SetPoint("CENTER", self, "CENTER", 0, ICON_Y)
+            texture = UIDEF.UISettingsButton_Disabled
         elseif buttonState == "HIGHLIGHTED" then
-            self.Icon:background(UIDEF.UISettingsButton_Highlighted)
-            self.Icon:ClearAllPoints()
-            self.Icon:SetPoint("CENTER", self, "CENTER", -ICON_Y_HIGHLIGHTED, ICON_Y_HIGHLIGHTED)
+            texture = UIDEF.UISettingsButton_Highlighted
         elseif buttonState == "PUSHED" then
-            self.Icon:background(UIDEF.UISettingsButton_Pushed)
-            self.Icon:ClearAllPoints()
-            self.Icon:SetPoint("CENTER", self, "CENTER", -ICON_Y_PUSHED, ICON_Y_PUSHED)
+            texture = UIDEF.UISettingsButton_Pushed
+            iconY = ICON_Y_PUSHED
+        else
+            texture = UIDEF.UISettingsButton
         end
 
+        self.Icon:background(texture)
+        self.Icon:ClearAllPoints()
+        self.Icon:SetPoint("CENTER", self, "CENTER", -iconY, iconY)
         self.Icon:SetAlpha(enabled and ICON_ENABLED_ALPHA or ICON_DISABLED_ALPHA)
     end
 
@@ -402,6 +399,84 @@ do -- Settings Button
         frame.Icon = UIKit.GetElementById("Icon", id)
 
         Mixin(frame, SettingsButtonMixin)
+        frame:OnLoad()
+
+        return frame
+    end)
+end
+
+do -- TTS Button
+    local ATLAS = UIKit.Define.Texture_Atlas{ path = Path.Root .. "\\Art\\Dialog\\Shared\\TTSButton", inset = 0, scale = 1 }
+    local UIDEF = {
+        UITTSButtonPlay              = ATLAS{ left = 0 / 128, right = 32 / 128, top = 0 / 64, bottom = 32 / 64 },
+        UITTSButtonPlay_Highlighted  = ATLAS{ left = 32 / 128, right = 64 / 128, top = 0 / 64, bottom = 32 / 64 },
+        UITTSButtonPlay_Pushed       = ATLAS{ left = 64 / 128, right = 96 / 128, top = 0 / 64, bottom = 32 / 64 },
+        UITTSButtonPlay_Disabled     = ATLAS{ left = 96 / 128, right = 128 / 128, top = 0 / 64, bottom = 32 / 64 },
+        UITTSButtonPause             = ATLAS{ left = 0 / 128, right = 32 / 128, top = 32 / 64, bottom = 64 / 64 },
+        UITTSButtonPause_Highlighted = ATLAS{ left = 32 / 128, right = 64 / 128, top = 32 / 64, bottom = 64 / 64 },
+        UITTSButtonPause_Pushed      = ATLAS{ left = 64 / 128, right = 96 / 128, top = 32 / 64, bottom = 64 / 64 },
+        UITTSButtonPause_Disabled    = ATLAS{ left = 96 / 128, right = 128 / 128, top = 32 / 64, bottom = 64 / 64 }
+    }
+    local ICON_SIZE = UIKit.Define.Percentage{ value = 78 }
+    local ICON_Y_PUSHED = -1
+    local ICON_ENABLED_ALPHA = 1
+    local ICON_DISABLED_ALPHA = 0.5
+
+    local TTSButtonMixin = CreateFromMixins(UICSharedMixin.ButtonMixin)
+
+    function TTSButtonMixin:OnLoad()
+        self:InitButton()
+        self:RegisterMouseEvents()
+        self:HookButtonStateChange(self.UpdateAnimation)
+        self:HookEnableChange(self.UpdateAnimation)
+        self:HookMouseUp(self.PlayInteractSound)
+        CallbackRegistry.Add("Dialog.TextToSpeechPlaybackChanged", function() self:UpdateAnimation() end)
+        self:UpdateAnimation()
+    end
+
+    function TTSButtonMixin:UpdateAnimation()
+        local enabled = self:IsEnabled()
+        local buttonState = self:GetButtonState()
+        local isPlaying = Dialog_TextToSpeech.IsDialoguePlaying()
+        local texture = nil
+        local iconY = 0
+
+        if not enabled then
+            texture = isPlaying and UIDEF.UITTSButtonPause_Disabled or UIDEF.UITTSButtonPlay_Disabled
+        elseif buttonState == "HIGHLIGHTED" then
+            texture = isPlaying and UIDEF.UITTSButtonPause_Highlighted or UIDEF.UITTSButtonPlay_Highlighted
+        elseif buttonState == "PUSHED" then
+            texture = isPlaying and UIDEF.UITTSButtonPause_Pushed or UIDEF.UITTSButtonPlay_Pushed
+            iconY = ICON_Y_PUSHED
+        else
+            texture = isPlaying and UIDEF.UITTSButtonPause or UIDEF.UITTSButtonPlay
+        end
+
+        self.Icon:background(texture)
+        self.Icon:ClearAllPoints()
+        self.Icon:SetPoint("CENTER", self, "CENTER", -iconY, iconY)
+        self.Icon:SetAlpha(enabled and ICON_ENABLED_ALPHA or ICON_DISABLED_ALPHA)
+    end
+
+    function TTSButtonMixin:PlayInteractSound()
+        Sound.PlaySound("UI", SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+    end
+
+    Dialog_UIWidgets.TTSButton = UIKit.Template(function(id, name, children, ...)
+        local frame =
+            Frame(name, {
+                Frame(name .. ".Icon")
+                    :id("Icon", id)
+                    :point(UIKit.Enum.Point.Center)
+                    :size(ICON_SIZE, ICON_SIZE)
+                    :background(UIDEF.UITTSButtonPlay)
+                    :_updateMode(UIKit.Enum.UpdateMode.ExcludeVisibilityChanged)
+            })
+            :_updateMode(UIKit.Enum.UpdateMode.ExcludeVisibilityChanged)
+
+        frame.Icon = UIKit.GetElementById("Icon", id)
+
+        Mixin(frame, TTSButtonMixin)
         frame:OnLoad()
 
         return frame

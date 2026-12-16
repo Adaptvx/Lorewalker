@@ -79,6 +79,7 @@ end
 
 function ClassicMode.OnUpdateGossip()
     if not ClassicMode.isActive or not ControlCenter.IsGossipValidForUpdate() then return end
+    LWDialogFrame:UpdateGossipText()
     LWDialogFrame:UpdateGossipQuestOptions()
 end
 

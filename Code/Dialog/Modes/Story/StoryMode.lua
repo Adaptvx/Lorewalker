@@ -2,17 +2,22 @@ local env = select(2, ...)
 local Config = env.Config
 local CallbackRegistry = env.modules:Import("packages\\callback-registry")
 local UIAnim = env.modules:Import("packages\\ui-anim")
+local UIKit_Utils = env.modules:Import("packages\\ui-kit\\utils")
+local TextToSpeech = env.modules:Import("@\\TextToSpeech")
 local ControlCenter = env.modules:Import("@\\Dialog\\ControlCenter")
+local ControlCenter_Preload = env.modules:Import("@\\Dialog\\ControlCenter\\Preload")
 local DialogFrame = env.modules:Import("@\\Dialog\\DialogFrame")
-local OptionsBox = env.modules:Import("@\\Dialog\\OptionsBox")
+local Dialog_Preload = env.modules:Import("@\\Dialog\\Preload")
+local Dialog_TextToSpeech = env.modules:Import("@\\Dialog\\TextToSpeech")
 local SharedUtil = env.modules:Import("@\\Dialog\\SharedUtil")
+local TextHighlight = env.modules:Import("@\\Dialog\\TextHighlight")
 local TextPlaybackUtil = env.modules:Import("@\\Dialog\\TextPlaybackUtil")
 local Modes_ModeHandler = env.modules:Import("@\\Dialog\\Modes\\ModeHandler")
 local StoryMode_Preload = env.modules:Import("@\\Dialog\\Modes\\Story\\Preload")
 local StoryMode = env.modules:New("@\\Dialog\\Modes\\StoryMode")
 
+local CreateColor = CreateColor
 local Mixin = Mixin
-local gsub = string.gsub
 
 
 StoryMode.isActive = false
@@ -85,14 +90,14 @@ local function ShowDialogue(text, dividerText)
     end
 
     StoryMode.state = StoryMode_Preload.Enum.PlaybackState.Dialogue
+    LWStoryModeControls:Show()
     LWStoryDialogBox:SetArrowShown(true)
     LWDialogFrame:HideQuestModelFrame()
     LWDialogFrame:Close(true)
     LWStoryDialogBox:SetTitle(ControlCenter.GetNPCName())
     LWStoryDialogBox:SetDividerText(dividerText)
 
-    LWStoryDialogBox.AnimGroup:Stop()
-    if LWStoryDialogBox:SetMessage(text, true) then
+    if LWStoryDialogBox:SetMessage(text) then
         LWStoryDialogBox:Open()
     else
         OnDialogueFinished()
@@ -106,6 +111,7 @@ local function Refresh()
         StoryMode.OnShowQuest()
     else
         StoryMode.state = nil
+        LWStoryModeControls:Hide()
         LWStoryDialogBox:Close()
         LWOptionsBox:Close()
         LWDialogFrame:HideQuestModelFrame()
@@ -123,6 +129,7 @@ function StoryMode.Deactivate()
     StoryMode.isActive = false
     StoryMode.state = nil
     StoryMode.npcGUID = nil
+    LWStoryModeControls:Hide()
     LWStoryDialogBox:Close()
     LWOptionsBox:CloseImmediately()
     LWDialogFrame:HideQuestModelFrame()
@@ -138,6 +145,7 @@ function StoryMode.OnSessionEnd()
     if not StoryMode.isActive then return end
     StoryMode.state = nil
     StoryMode.npcGUID = nil
+    LWStoryModeControls:Hide()
     LWStoryDialogBox:CloseImmediately()
     LWOptionsBox:CloseImmediately()
     LWDialogFrame:HideQuestModelFrame()
@@ -156,6 +164,7 @@ function StoryMode.OnHideGossip(_, interactionIsContinuing)
 
     if not interactionIsContinuing then
         StoryMode.state = nil
+        LWStoryModeControls:Hide()
         LWStoryDialogBox:Close()
     end
 end
@@ -184,6 +193,7 @@ end
 function StoryMode.OnHideQuest()
     if not StoryMode.isActive then return end
     StoryMode.state = nil
+    LWStoryModeControls:Hide()
     LWStoryDialogBox:Close()
     LWOptionsBox:CloseImmediately()
     LWDialogFrame:HideQuestModelFrame()
@@ -218,8 +228,8 @@ end
 
 function StoryMode.OnGossipOptionSelectionRequested(_, optionType, optionKey)
     if not StoryMode.isActive or StoryMode.state ~= StoryMode_Preload.Enum.PlaybackState.Options then return end
-    if optionType == OptionsBox.Enum.OptionType.Goodbye then
-        CloseSession()
+    if optionType == ControlCenter_Preload.Enum.OptionType.Goodbye then
+        DialogFrame.RequestAction(DialogFrame.Enum.Action.Goodbye)
     else
         ControlCenter.SelectGossipOption(optionType, optionKey)
     end
@@ -232,19 +242,22 @@ end
 
 
 local StoryDialogBoxMixin = {}
+local TTS_HIGHLIGHT_OPTIONS = { dimmedOpacity = 0.2, highlightedOpacity = 0.8 }
 
 function StoryDialogBoxMixin:OnLoad()
     self.isLoaded = true
     self.messages = nil
+    self.messageSourceIndices = nil
     self.messageIndex = nil
     self.sourceText = nil
-    self.splitParagraphs = nil
     self.isFinished = false
     self.textPlaybackState = nil
     self.autoProgressTimer = nil
+    self.isTTSPlaying = false
 
     self:SetScript("OnMouseUp", self.OnMouseUp)
     self:SetScript("OnUpdate", self.OnUpdate)
+    CallbackRegistry.Add("Dialog.TextToSpeechPlaybackChanged", function() self:UpdateTTSHighlight() end)
     SharedUtil.InitializeBoundsForFrame(self, "storyDialogBoxBounds", self, 1)
 
     self:RestorePosition()
@@ -260,6 +273,16 @@ end
 function StoryDialogBoxMixin:OnUpdate(elapsed)
     if self.AnimGroup:IsPlaying(self, "HIDE") then return end
     self:OnTextPlaybackUpdate(elapsed)
+end
+
+function StoryDialogBoxMixin:PreviousDialog()
+    if not StoryMode.isActive or StoryMode.state ~= StoryMode_Preload.Enum.PlaybackState.Dialogue then return false end
+    if not self:IsShown() or not self.messageIndex or self.messageIndex <= 1 then return false end
+
+    if Dialog_TextToSpeech.GetPlaybackState(self.sourceText) then Dialog_TextToSpeech.Stop() end
+    if not self:SetMessageToIndex(self.messageIndex - 1) then return false end
+    self:StopTextPlayback(true)
+    return true
 end
 
 function StoryDialogBoxMixin:NextDialog()
@@ -296,7 +319,12 @@ function StoryDialogBoxMixin:SetDividerText(text)
     self.Divider:SetText(text)
 end
 
+function StoryDialogBoxMixin:ClearTTSHighlight()
+    if self.ttsHighlight then self.ttsHighlight:Clear() end
+end
+
 function StoryDialogBoxMixin:SetText(text)
+    self:ClearTTSHighlight()
     self.ContentText:SetText(text or "")
     self.ContentText:ClearAlphaGradient()
     self:_Render()
@@ -332,7 +360,7 @@ end
 function StoryDialogBoxMixin:StopTextPlayback(showFullText)
     local playbackState = self.textPlaybackState
     self.textPlaybackState = nil
-    TextPlaybackUtil.StopAlphaGradientPlayback()
+    self.ContentText:ignoreParentAlpha(false)
     self.ContentText:ClearAlphaGradient()
 
     if showFullText and playbackState then
@@ -341,8 +369,18 @@ function StoryDialogBoxMixin:StopTextPlayback(showFullText)
     end
 end
 
+function StoryDialogBoxMixin:IsPlaybackEnabled()
+    local isTTSAutoplayEnabled = Config.DBGlobal:GetVariable("TextToSpeech") and Config.DBGlobal:GetVariable("TextToSpeech_Autoplay")
+    return not self.isTTSPlaying and not isTTSAutoplayEnabled and TextPlaybackUtil.IsPlaybackEnabled("TextPlayback_Story")
+end
+
+function StoryDialogBoxMixin:IsAutoProgressEnabled()
+    return TextPlaybackUtil.IsPlaybackEnabled("TextPlayback_Story") and TextPlaybackUtil.IsAutoProgressEnabled()
+end
+
 function StoryDialogBoxMixin:ScheduleAutoProgress()
     self:CancelAutoProgress()
+    if not self:IsAutoProgressEnabled() then return end
 
     local delay = TextPlaybackUtil.GetAutoProgressDelay()
     local sourceText = self.sourceText
@@ -350,6 +388,7 @@ function StoryDialogBoxMixin:ScheduleAutoProgress()
 
     self.autoProgressTimer = C_Timer.NewTimer(delay, function()
         self.autoProgressTimer = nil
+        if not self:IsAutoProgressEnabled() then return end
         if not StoryMode.isActive or StoryMode.state ~= StoryMode_Preload.Enum.PlaybackState.Dialogue then return end
         if not self:IsShown() or self.isFinished then return end
         if self.sourceText ~= sourceText or self.messageIndex ~= messageIndex then return end
@@ -370,22 +409,34 @@ function StoryDialogBoxMixin:OnTextPlaybackUpdate(elapsed)
     local playbackState = self.textPlaybackState
     if not playbackState then return end
 
-    if TextPlaybackUtil.UpdateAlphaGradient(playbackState, self.ContentText, elapsed) then
+    if not self:IsPlaybackEnabled() then
+        self:CancelAutoProgress()
+        self:StopTextPlayback(true)
+        return
+    end
+
+    if playbackState.elapsed == 0 then self.ContentText:SetAlpha(1) end
+
+    local isFinished = TextPlaybackUtil.UpdateAlphaGradient(playbackState, self.ContentText, elapsed)
+    if isFinished and not self.AnimGroup:IsPlaying(self, "SHOW") then
         self:OnTextPlaybackFinished()
     end
 end
 
 function StoryDialogBoxMixin:StartTextPlayback(text)
-    self.ContentText:SetAlpha(0)
-
     self:CancelAutoProgress()
     self:StopTextPlayback()
     self:SetText(text)
 
-    local playbackSpeed = Config.DBGlobal:GetVariable("Story_PlaybackSpeed")
-    self.textPlaybackState = TextPlaybackUtil.CreateAlphaGradientState(text, playbackSpeed, function()
+    if not self:IsPlaybackEnabled() then
         self.ContentText:SetAlpha(1)
-    end)
+        return
+    end
+
+    local playbackSpeed = Config.DBGlobal:GetVariable("Story_PlaybackSpeed")
+    self.textPlaybackState = TextPlaybackUtil.CreateAlphaGradientState(text, playbackSpeed)
+    self.ContentText:ignoreParentAlpha(true)
+    self.ContentText:SetAlpha(0)
 end
 
 function StoryDialogBoxMixin:SetMessageToIndex(index)
@@ -397,35 +448,75 @@ function StoryDialogBoxMixin:SetMessageToIndex(index)
     return true
 end
 
-function StoryDialogBoxMixin:SetMessage(text, restartDialog)
+function StoryDialogBoxMixin:SetMessage(text)
     local splitParagraphs = TextPlaybackUtil.ShouldSplitParagraphs()
-    local messages = TextPlaybackUtil.SplitText(text, splitParagraphs)
-    if not messages or not messages[1] then
-        self.messages = nil
-        self.messageIndex = nil
-        self.sourceText = text
-        self.splitParagraphs = splitParagraphs
-        self.isFinished = false
-        self:CancelAutoProgress()
-        self:StopTextPlayback()
-        return false
-    end
+    local emoteColor = UIKit_Utils:ProcessColor(Dialog_Preload.TextColorEmote:Get())
+    local emoteColorCode = CreateColor(emoteColor.r, emoteColor.g, emoteColor.b):GenerateHexColorMarkup()
+    self.messages, self.messageSourceIndices = TextPlaybackUtil.SplitText(text, splitParagraphs, emoteColorCode)
+    self.messageIndex = nil
+    self.sourceText = text
+    self.isFinished = false
+    self.isTTSPlaying = false
 
-    if restartDialog or self.sourceText ~= text or self.splitParagraphs ~= splitParagraphs then
-        for index = 1, #messages do
-            messages[index] = gsub(gsub(messages[index], "[<>]", ""), "%.%.%.", "…")
+    if self:SetMessageToIndex(1) then return true end
+
+    self:CancelAutoProgress()
+    self:StopTextPlayback()
+    self:ClearTTSHighlight()
+    return false
+end
+
+local function GetMessageHighlightRange(indices, sentenceRange)
+    if not sentenceRange then return end
+
+    local startIndex, endIndex
+    for index = 1, indices.lastTextIndex do
+        local sourceIndex = indices[index]
+        if sourceIndex then
+            if sourceIndex > sentenceRange.endIndex then break end
+            if sourceIndex >= sentenceRange.startIndex then
+                startIndex = startIndex or index
+                endIndex = index
+            end
         end
-
-        self.messages = messages
-        self.messageIndex = nil
-        self.sourceText = text
-        self.splitParagraphs = splitParagraphs
-        self.isFinished = false
-        self:SetMessageToIndex(1)
-        return true
     end
 
-    return true
+    if startIndex then return { startIndex = startIndex, endIndex = endIndex } end
+end
+
+function StoryDialogBoxMixin:UpdateTTSHighlight()
+    if not StoryMode.isActive or not self:IsShown() or not self.messageIndex or self.AnimGroup:IsPlaying(self, "HIDE") then return end
+
+    local wasPlaying = self.isTTSPlaying
+    local isPlaying, sentenceRange = Dialog_TextToSpeech.GetPlaybackState(self.sourceText)
+    self.isTTSPlaying = isPlaying
+
+    if not isPlaying then
+        if self.ttsHighlight then self.ttsHighlight:SetRange(nil) end
+        if wasPlaying and not self.isFinished then self:ScheduleAutoProgress() end
+        return
+    end
+
+    self:CancelAutoProgress()
+    if self.textPlaybackState then self:StopTextPlayback(true) end
+
+    local messageIndices = self.messageSourceIndices
+    if sentenceRange and not self.isFinished and self:IsAutoProgressEnabled() then
+        local index = self.messageIndex
+        while messageIndices[index + 1] do
+            local indices = messageIndices[index]
+            if (indices[indices.lastTextIndex] or 0) >= sentenceRange.startIndex then break end
+            index = index + 1
+        end
+        if index ~= self.messageIndex then self:SetMessageToIndex(index) end
+    end
+
+    if not self.ttsHighlight then
+        self.ttsHighlight = TextHighlight.New(self.ContentText, TTS_HIGHLIGHT_OPTIONS)
+    end
+    local range = GetMessageHighlightRange(messageIndices[self.messageIndex], sentenceRange)
+    if not sentenceRange then range = false end
+    self.ttsHighlight:SetRange(range)
 end
 
 function StoryDialogBoxMixin:ShowNextMessage()
@@ -435,6 +526,10 @@ function StoryDialogBoxMixin:ShowNextMessage()
         self.isFinished = true
         self:CancelAutoProgress()
         self:StopTextPlayback(true)
+        if TextPlaybackUtil.IsPlaybackEnabled("TextPlayback_Story") and Config.DBGlobal:GetVariable("TextPlayback_AutoClose") and ControlCenter.GetGossipSessionType() and not ControlCenter.HasGossipOptions() then
+            CloseSession()
+            return true
+        end
         OnDialogueFinished()
         return true
     end
@@ -443,24 +538,22 @@ function StoryDialogBoxMixin:ShowNextMessage()
     self.ArrowAnimGroup:Play(self.Arrow, "INTERACT"):onFinish(function()
         if self.Arrow:IsVisible() then self.ArrowAnimGroup:Play(self.Arrow, "BOB") end
     end)
-    return self:SetMessageToIndex(self.messageIndex + 1)
+    if not self:SetMessageToIndex(self.messageIndex + 1) then return false end
+    self:UpdateTTSHighlight()
+    return true
 end
 
 function StoryDialogBoxMixin:Open()
-    local wasShown = self:IsShown()
     self:Show()
     self.AnimGroup:Stop()
-
-    if wasShown then
-        self:SetAlpha(1)
-    else
-        self.AnimGroup:Play(self, "SHOW")
-    end
+    self.AnimGroup:Play(self, "SHOW")
 end
 
 function StoryDialogBoxMixin:Close()
     self:CancelAutoProgress()
     self:StopTextPlayback(true)
+    self:ClearTTSHighlight()
+    self.isTTSPlaying = false
     if not self:IsShown() or self.AnimGroup:IsPlaying(self, "HIDE") then return end
     self.AnimGroup:Stop()
     self.AnimGroup:Play(self, "HIDE"):onFinish(function() self:Hide() end)
@@ -469,6 +562,8 @@ end
 function StoryDialogBoxMixin:CloseImmediately()
     self:CancelAutoProgress()
     self:StopTextPlayback(true)
+    self:ClearTTSHighlight()
+    self.isTTSPlaying = false
     self.AnimGroup:Stop()
     self:Hide()
 end
@@ -478,19 +573,16 @@ do
     local FadeIn = UIAnim.Animate():property(UIAnim.Enum.Property.Alpha):duration(0.25):from(0):to(1)
     StoryDialogBoxMixin.AnimGroup:State("SHOW", function(frame)
         FadeIn:Play(frame)
-        if not frame.textPlaybackState then frame.ContentText:SetAlpha(1) end
     end)
 
     local FadeToOptions = UIAnim.Animate():property(UIAnim.Enum.Property.Alpha):duration(0.25):to(0.5)
     StoryDialogBoxMixin.AnimGroup:State("OPTIONS", function(frame)
         FadeToOptions:Play(frame)
-        FadeToOptions:Play(frame.ContentText)
     end)
 
     local FadeOut = UIAnim.Animate():property(UIAnim.Enum.Property.Alpha):duration(0.125):to(0)
     StoryDialogBoxMixin.AnimGroup:State("HIDE", function(frame)
         FadeOut:Play(frame)
-        FadeOut:Play(frame.ContentText)
     end)
 end
 
@@ -525,6 +617,25 @@ end
 
 
 Mixin(LWStoryDialogBox, StoryDialogBoxMixin)
+
+
+do
+    local frame = LWStoryModeControls
+
+    local function UpdateTTSButton()
+        if not frame:IsShown() then return end
+        frame.TTSButton:SetShown(Dialog_TextToSpeech.IsEligible())
+        frame.TTSButton:SetEnabled(TextToSpeech.IsAvailable())
+        frame:_Render()
+    end
+
+    frame.SettingButton:HookClick(DialogFrame.OpenSettingsMenu)
+    frame.TTSButton:HookClick(function(_, button)
+        if button == "LeftButton" then Dialog_TextToSpeech.Toggle() end
+    end)
+    frame:HookScript("OnShow", UpdateTTSButton)
+    CallbackRegistry.Add("Dialog.TextToSpeechChanged", UpdateTTSButton)
+end
 
 
 CallbackRegistry.Add("Preload.AddonReady", function()

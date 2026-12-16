@@ -2,9 +2,11 @@
     <Include file="Preload.lua"/>
     <Include file="SharedUtil.lua"/>
     <Include file="TextPlaybackUtil.lua"/>
+    <Include file="TextHighlight.lua"/>
     <Include file="CVars.lua"/>
     <Include file="UIWidgets.lua"/>
     <Include file="ControlCenter\ControlCenter.xml"/>
+    <Include file="TextToSpeech.lua"/>
     <Include file="DialogFrame\DialogFrame.xml"/>
     <Include file="OptionsBox\OptionsBox.xml"/>
     <Include file="Modes\Modes.xml"/>

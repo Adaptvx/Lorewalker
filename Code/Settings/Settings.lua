@@ -122,6 +122,11 @@ end
 SettingFrameAnchor:HookScript("OnShow", OnShow)
 SettingFrameAnchor:HookScript("OnHide", OnHide)
 CallbackRegistry.Add("WoWClient.OnUIScaleChanged", RenderUI)
+CallbackRegistry.Add("ControlCenter.ModeChanged", function()
+    if isInitialized and SettingFrame:IsVisible() then
+        C_Timer.After(0, function() Settings_Constructor:Refresh() end)
+    end
+end)
 SavedVariables.OnChange(Settings_Preload.DB_GLOBAL_NAME, "fontPath", RenderUI, 10)
 
 

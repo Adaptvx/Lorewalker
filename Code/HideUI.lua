@@ -1,7 +1,7 @@
 local env = select(2, ...)
 local Config = env.Config
 local CallbackRegistry = env.modules:Import("packages\\callback-registry")
-local SavedVariables = env.modules:Import("packages\\saved-variables")
+local CVarUtil = env.modules:Import("packages\\cvar-util")
 local UIAnim = env.modules:Import("packages\\ui-anim")
 local WoWClient = env.modules:Import("packages\\wow-client")
 local Tooltip = env.modules:Import("@\\Tooltip")
@@ -18,6 +18,10 @@ local UnitExists = UnitExists
 local GetGossipOptions = C_GossipInfo.GetOptions
 local ipairs = ipairs
 
+
+local PLAYER_NAME_CVAR = "UnitNameOwn"
+local PLAYER_NAME_TEMPORARY_TYPE = CVarUtil.Enum.TemporaryType.ManualOrLogout
+local playerNameWasShown = false
 
 local UI_MODE_ROLESET_BLOCKLIST = {
     "unitFrames",
@@ -41,18 +45,9 @@ if WoWClient.IS_RETAIL then
 end
 
 
-HideUI.Enabled = false
 HideUI.FadeDuration = 0.2
 HideUI.fadeOutPlayback = false
 HideUI.isHidden = false
-
-
-function HideUI.LoadOptions()
-    HideUI.Enabled = Config.DBGlobal:GetVariable("HideUI")
-end
-
-CallbackRegistry.Add("Preload.DatabaseReady", HideUI.LoadOptions)
-SavedVariables.OnChange("LorewalkerDB_Global", "HideUI", HideUI.LoadOptions)
 
 
 HideUI.AnimGroup = UIAnim.New()
@@ -89,6 +84,12 @@ local function ShowUIParent(applyAlpha)
         UIParent:Show()
     end
 
+    if playerNameWasShown then
+        CVarUtil.SetCVar(PLAYER_NAME_CVAR, 1, CVarUtil.Enum.TemporaryType.Permanent)
+        CVarUtil.RemoveFromTemporaryList(PLAYER_NAME_TEMPORARY_TYPE, PLAYER_NAME_CVAR)
+        playerNameWasShown = false
+    end
+
     HideUI.isHidden = false
     CallbackRegistry.Trigger("HideUI.VisibilityChanged", false)
 end
@@ -105,6 +106,11 @@ function HideUI.FadeOut(instant)
     HideUI.AnimGroup:Stop(UIParent)
 
     Tooltip.Modify()
+
+    if not playerNameWasShown and CVarUtil.GetCVar(PLAYER_NAME_CVAR) == "1" then
+        CVarUtil.SetCVar(PLAYER_NAME_CVAR, 0, PLAYER_NAME_TEMPORARY_TYPE)
+        playerNameWasShown = true
+    end
 
     HideUI.isHidden = true
     CallbackRegistry.Trigger("HideUI.VisibilityChanged", true)
@@ -183,16 +189,25 @@ function HideUI.ShowForDressUp()
     HideUI.FadeIn(true)
 end
 
+local function UpdateHideUIForSession()
+    local shouldHide = Config.GetEffectsVariable("HideUI") and not InCombatLockdown()
+    if shouldHide == hideUIForSession then return end
+
+    hideUIForSession = shouldHide
+    if hideUIForSession then
+        if not showUIForGossipOption then HideUI.FadeOut() end
+    elseif HideUI.isHidden then
+        HideUI.FadeIn()
+    end
+end
+
 function HideUI.OnSessionBegin()
     if isSessionActive then return end
     isSessionActive = true
 
     WorldFrame:SetAlpha(0)
 
-    hideUIForSession = HideUI.Enabled and not InCombatLockdown()
-    if hideUIForSession then
-        HideUI.FadeOut()
-    end
+    UpdateHideUIForSession()
 end
 
 function HideUI.OnSessionEnd()
@@ -241,6 +256,9 @@ CallbackRegistry.Add("ControlCenter.SelectGossipOption", HideUI.OnSelectGossipOp
 CallbackRegistry.Add("ControlCenter.ShowGossip", HideUI.OnShowGossip)
 CallbackRegistry.Add("ControlCenter.SessionBegin", HideUI.OnSessionBegin)
 CallbackRegistry.Add("ControlCenter.SessionEnd", HideUI.OnSessionEnd)
+CallbackRegistry.Add("ControlCenter.ModeChanged", function()
+    if isSessionActive and not hideUIForCinematic then UpdateHideUIForSession() end
+end)
 CallbackRegistry.Add("ControlCenter.CinematicBegin", HideUI.OnCinematicBegin)
 CallbackRegistry.Add("ControlCenter.CinematicEnd", HideUI.OnCinematicEnd)
 CallbackRegistry.Add("ControlCenter.CombatBegin", HideUI.OnCombatBegin)

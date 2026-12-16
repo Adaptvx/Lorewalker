@@ -12,6 +12,7 @@ ControlCenter_Preload.Enum = {
     },
     OptionType               = {
         Gossip          = "Gossip",
+        Goodbye         = "Goodbye",
         QuestAvailable  = "QuestAvailable",
         QuestIncomplete = "QuestIncomplete",
         QuestComplete   = "QuestComplete"

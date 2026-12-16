@@ -9,8 +9,8 @@ local Dialog_Preload = env.modules:Import("@\\Dialog\\Preload")
 local SharedUtil = env.modules:Import("@\\Dialog\\SharedUtil")
 local TextPlaybackUtil = env.modules:Import("@\\Dialog\\TextPlaybackUtil")
 local ControlCenter = env.modules:Import("@\\Dialog\\ControlCenter")
+local ControlCenter_Preload = env.modules:Import("@\\Dialog\\ControlCenter\\Preload")
 local DialogFrame = env.modules:Import("@\\Dialog\\DialogFrame")
-local OptionsBox = env.modules:Import("@\\Dialog\\OptionsBox")
 local Modes_ModeHandler = env.modules:Import("@\\Dialog\\Modes\\ModeHandler")
 local ImmersiveMode_Preload = env.modules:Import("@\\Dialog\\Modes\\Immersive\\Preload")
 local Dialog_CVars = env.modules:Import("@\\Dialog\\CVars")
@@ -249,8 +249,8 @@ end
 
 function ImmersiveMode.OnGossipOptionSelectionRequested(_, optionType, optionKey)
     if not ImmersiveMode.isActive then return end
-    if optionType == OptionsBox.Enum.OptionType.Goodbye then
-        CloseSession()
+    if optionType == ControlCenter_Preload.Enum.OptionType.Goodbye then
+        DialogFrame.RequestAction(DialogFrame.Enum.Action.Goodbye)
     else
         ControlCenter.SelectGossipOption(optionType, optionKey)
     end

@@ -456,6 +456,10 @@ do -- Dialog Frame
                         :textColor(GenericEnum.UIColorRGB.NORMAL_FONT_COLOR),
 
                     LayoutHorizontal{
+                        Dialog_UIWidgets.TTSButton(name .. ".TitleContainer.TTSButton")
+                            :id("TitleContainer.TTSButton", id)
+                            :size(TITLE_BTN_SIZE, TITLE_BTN_SIZE),
+
                         Dialog_UIWidgets.SettingsButton(name .. ".TitleContainer.SettingButton")
                             :id("TitleContainer.SettingButton", id)
                             :size(TITLE_BTN_SIZE, TITLE_BTN_SIZE),
@@ -577,6 +581,8 @@ do -- Dialog Frame
     frame.TitleContainer.Portrait = UIKit.GetElementById("TitleContainer.Portrait", id)
     frame.TitleContainer.Portrait.UnitPortrait = UIKit.GetElementById("TitleContainer.Portrait.UnitPortrait", id)
     frame.TitleContainer.Name = UIKit.GetElementById("TitleContainer.Name", id)
+    frame.TitleContainer.TTSButton = UIKit.GetElementById("TitleContainer.TTSButton", id)
+    frame.TitleContainer.TTSButton:Hide()
     frame.TitleContainer.SettingButton = UIKit.GetElementById("TitleContainer.SettingButton", id)
     frame.TitleContainer.CloseButton = UIKit.GetElementById("TitleContainer.CloseButton", id)
     frame.ContentFrame = UIKit.GetElementById("ContentFrame", id)

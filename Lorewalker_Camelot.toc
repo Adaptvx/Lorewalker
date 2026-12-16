@@ -1,5 +1,5 @@
 ## Interface: 16001
-## Version: 0.0.9 (Beta 9)
+## Version: 0.0.10 (Beta 10)
 ## Title: Lorewalker
 ## Notes: A modern questing experience.
 ## Author: AdaptiveX

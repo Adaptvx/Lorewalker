@@ -9,6 +9,9 @@ local UIKit = env.modules:Import("packages\\ui-kit")
 local UIAnim = env.modules:Import("packages\\ui-anim")
 local SharedUtil = env.modules:Import("@\\Dialog\\SharedUtil")
 local TextPlaybackUtil = env.modules:Import("@\\Dialog\\TextPlaybackUtil")
+local TextHighlight = env.modules:Import("@\\Dialog\\TextHighlight")
+local TextToSpeech = env.modules:Import("@\\TextToSpeech")
+local Dialog_TextToSpeech = env.modules:Import("@\\Dialog\\TextToSpeech")
 local Modes_ModeHandler = env.modules:Await("@\\Dialog\\Modes\\ModeHandler")
 local Settings = env.modules:Await("@\\Settings")
 local PlayerMovementFrameFader = env.modules:Import("@\\PlayerMovementFrameFader")
@@ -55,6 +58,7 @@ local QUEST_SELECTION_GROUPS = {
 local DEFAULT_POOL_ELEMENT_TYPE = "Default"
 local MODEL_ZOOM_DISTANCE = 1
 local MODEL_ZOOM_MAX_DISTANCE = 1.5
+local TTS_HIGHLIGHT_OPTIONS = { dimmedOpacity = 0.2, highlightedOpacity = 0.8 }
 
 
 function DialogFrame.RequestOpen()
@@ -70,6 +74,13 @@ function DialogFrame.RequestCloseSession()
 end
 
 function DialogFrame.RequestAction(action)
+    if action == DialogFrame.Enum.Action.Goodbye and ControlCenter.GetGossipSessionType() then
+        local function ConfirmGoodbye()
+            CallbackRegistry.Trigger(DialogFrame.Events.ActionRequested, action)
+        end
+        if Dialog_TextToSpeech.PlayPlayerVoice(ControlCenter_Preload.Enum.OptionType.Goodbye, 0, L["GOODBYE"], ConfirmGoodbye) then return end
+    end
+
     CallbackRegistry.Trigger(DialogFrame.Events.ActionRequested, action)
 
     if action == DialogFrame.Enum.Action.Cancel then
@@ -109,15 +120,15 @@ local function CreateSettingsMenu(_, rootDescription)
     local modeMenu = rootDescription:CreateButton(L["DIALOG_SETTINGS_MODE"])
     modeMenu:CreateRadio(L["CONFIG_DIALOGUE_MODE_CLASSIC"], SettingsMenu_IsModeSelected, SettingsMenu_SetMode, env.Enum.Mode.Classic)
     modeMenu:CreateRadio(L["CONFIG_DIALOGUE_MODE_IMMERSIVE"], SettingsMenu_IsModeSelected, SettingsMenu_SetMode, env.Enum.Mode.Immersive)
-    -- modeMenu:CreateRadio(L["CONFIG_DIALOGUE_MODE_STORY"], SettingsMenu_IsModeSelected, SettingsMenu_SetMode, env.Enum.Mode.Story)
+    modeMenu:CreateRadio(L["CONFIG_DIALOGUE_MODE_STORY"], SettingsMenu_IsModeSelected, SettingsMenu_SetMode, env.Enum.Mode.Story)
 end
 
-function DialogFrameMixin:OpenSettingsMenu()
-    local menu = MenuUtil.CreateContextMenu(self.TitleContainer.SettingButton, CreateSettingsMenu)
+function DialogFrame.OpenSettingsMenu(owner)
+    local menu = MenuUtil.CreateContextMenu(owner, CreateSettingsMenu)
 
     if not menu then return end
     menu:ClearAllPoints()
-    menu:SetPoint("TOPLEFT", self.TitleContainer.SettingButton, "BOTTOMLEFT")
+    menu:SetPoint("TOPLEFT", owner, "BOTTOMLEFT")
 end
 
 function DialogFrameMixin:OnLoad()
@@ -126,6 +137,7 @@ function DialogFrameMixin:OnLoad()
     self.textPlaybackLabel = nil
     self.textPlaybackText = nil
     self.textPlaybackContent = nil
+    self.ttsHighlights = {}
     self.forcedAspectRatio = 1.32
     self.minWidth = 378
     self.minHeight = self.minWidth * self.forcedAspectRatio
@@ -141,8 +153,24 @@ function DialogFrameMixin:OnLoad()
         self:CloseSession()
     end)
 
-    self.TitleContainer.SettingButton:HookClick(function()
-        self:OpenSettingsMenu()
+    self.TitleContainer.SettingButton:HookClick(DialogFrame.OpenSettingsMenu)
+
+    self.TitleContainer.TTSButton:HookClick(function(_, button)
+        if button == "LeftButton" then Dialog_TextToSpeech.Toggle() end
+    end)
+    CallbackRegistry.Add("Dialog.TextToSpeechChanged", function() self:UpdateTitleButtons() end)
+    CallbackRegistry.Add("Dialog.TextToSpeechPlaybackChanged", function() self:UpdateTTSHighlight() end)
+    CallbackRegistry.Add("ControlCenter.ModeChanged", function() self:UpdateTitleButtons() end)
+    self:HookScript("OnShow", self.UpdateTitleButtons)
+
+    local secondaryButton = self.Footer.SecondaryButton
+    local IsPushed = secondaryButton.IsPushed
+    local goodbyeOption = ControlCenter_Preload.Enum.OptionType.Goodbye
+    function secondaryButton:IsPushed()
+        return IsPushed(self) or (ControlCenter.GetGossipSessionType() and Dialog_TextToSpeech.IsPlayerVoicePlaying(goodbyeOption, 0))
+    end
+    CallbackRegistry.Add("Dialog.PlayerVoiceChanged", function(_, optionType)
+        if optionType == goodbyeOption then secondaryButton:UpdateButtonState() end
     end)
 
     self.HitRect:AddOnMouseUp(function(button) self:OnMouseUp(button) end)
@@ -166,6 +194,7 @@ function DialogFrameMixin:OnLoad()
     CallbackRegistry.Add("WoWClient.OnUIScaleChanged", function()
         if self:IsVisible() then
             self:_Render()
+            self:UpdateTTSHighlight(true)
         end
     end)
 
@@ -324,15 +353,6 @@ function DialogFrameMixin:GetDialogOptionElement(optionIndex)
     end
 end
 
-function DialogFrameMixin:SetDialogOptionPushed(optionIndex, pushed)
-    local optionElement = self:GetDialogOptionElement(optionIndex)
-    if not optionElement then return end
-
-    optionElement:SetPushed(pushed)
-    optionElement:UpdateButtonState()
-    return optionElement
-end
-
 function DialogFrameMixin:GetSelectableElementViewportState(scrollContainer, element)
     if not scrollContainer or not element or not element:IsShown() then return end
 
@@ -455,6 +475,7 @@ function DialogFrameMixin:Open()
     self:UpdateTitle()
     self:UpdateBackground()
     self:UpdateDetailsState()
+    self:UpdateTTSHighlight(true)
     self:UpdateFooterButtons()
     self:UpdateDialogGlyph()
 
@@ -475,6 +496,42 @@ function DialogFrameMixin:Close(suppressSound)
     end
 
     CallbackRegistry.Trigger("DialogFrame.Close")
+end
+
+function DialogFrameMixin:UpdateTitleButtons()
+    local showSettings = not Modes_ModeHandler.IsModeActive(env.Enum.Mode.Story)
+    local showTTS = showSettings and Dialog_TextToSpeech.IsEligible()
+    self.TitleContainer.SettingButton:SetShown(showSettings)
+    self.TitleContainer.TTSButton:SetShown(showTTS)
+    self.TitleContainer.TTSButton:SetEnabled(TextToSpeech.IsAvailable())
+    self.TitleContainer.Name:size(UIKit.Define.Percentage{ value = 100, operator = "-", delta = showTTS and 172 or 72 }, UIKit.UI.P_FILL)
+    self.TitleContainer:_Render()
+end
+
+function DialogFrameMixin:ClearTTSHighlight()
+    local highlight = self.ttsHighlights[self.textPlaybackLabel]
+    if highlight then highlight:Clear() end
+end
+
+function DialogFrameMixin:UpdateTTSHighlight(refreshLayout)
+    local label = self.textPlaybackLabel
+    if not self.showDefaultText or not self:IsShown() or not label or not label:IsShown() then
+        self:ClearTTSHighlight()
+        return
+    end
+
+    local isPlaying, sentenceRange = Dialog_TextToSpeech.GetPlaybackState(self.textPlaybackText)
+    local highlight = self.ttsHighlights[label]
+    if isPlaying then
+        if self.textPlaybackState then self:StopTextPlayback() end
+        if not highlight then
+            highlight = TextHighlight.New(label, TTS_HIGHLIGHT_OPTIONS)
+            self.ttsHighlights[label] = highlight
+        end
+        highlight:SetRange(sentenceRange or false, refreshLayout)
+    elseif highlight then
+        highlight:SetRange(nil, refreshLayout)
+    end
 end
 
 function DialogFrameMixin:CloseSession()
@@ -538,6 +595,7 @@ function DialogFrameMixin:StopTextPlayback(resetText)
     end
 
     if resetText then
+        self:ClearTTSHighlight()
         self.TextPlaybackAnimGroup:Stop()
         if self.textPlaybackContent then
             for _, element in ipairs(self.textPlaybackContent) do
@@ -589,6 +647,8 @@ function DialogFrameMixin:SetTextWithPlayback(label, text)
         self.textPlaybackState.alpha = alpha
         self.textPlaybackState.frame = self:HideTextPlaybackContent(label)
     end
+
+    self:UpdateTTSHighlight()
 end
 
 function DialogFrameMixin:UpdateTitle()
@@ -781,10 +841,9 @@ do --Gossip
         end
     end
 
-    function DialogFrameMixin:ConfirmGossipSelection()
-        if self.GossipFrame:IsShown() and self.gossipSelectedElement then
-            self.gossipSelectedElement:OnClick()
-            return true
+    function DialogFrameMixin:GetConfirmGossipOption()
+        if self.GossipFrame:IsShown() then
+            return self.gossipSelectedElement or self:GetDialogOptionElement(1)
         end
     end
 end

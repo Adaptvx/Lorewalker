@@ -2,12 +2,12 @@ local env = select(2, ...)
 local Config = env.Config
 local Path = env.modules:Import("packages\\path")
 local CallbackRegistry = env.modules:Import("packages\\callback-registry")
-local SavedVariables = env.modules:Import("packages\\saved-variables")
 local UIKit = env.modules:Import("packages\\ui-kit")
 local Frame, LayoutGrid, LayoutHorizontal, LayoutVertical, Text, ScrollContainer, LazyScrollContainer, ScrollBar, ScrollContainerEdge, Input, LinearSlider, HitRect, List, SecureButton, ModelScene = unpack(UIKit.UI.Frames)
 local CVarUtil = env.modules:Import("packages\\cvar-util")
 local LazyTimer = env.modules:Import("packages\\lazy-timer")
 local UIAnim = env.modules:Import("packages\\ui-anim")
+local ControlCenter = env.modules:Await("@\\Dialog\\ControlCenter")
 local CameraEffects = env.modules:New("@\\CameraEffects")
 
 local GetGlidingInfo = C_PlayerInfo and C_PlayerInfo.GetGlidingInfo
@@ -50,7 +50,12 @@ do --Vignette
         self.AnimGroup:Play(self, "FADE_IN")
     end
 
-    function LWVignette:FadeOut()
+    function LWVignette:FadeOut(instant)
+        if instant then
+            self.AnimGroup:Stop(self)
+            self:Hide()
+            return
+        end
         self.AnimGroup:Play(self, "FADE_OUT"):onFinish(HideSelf)
     end
 
@@ -74,6 +79,9 @@ local MIN_TICK = 0.016
 local SHOULDER_OFFSET_TICK = 0.1
 local DEFAULT_SHOULDER_OFFSET_ZOOM = 39
 local HORIZONTAL_CENTER_THRESHOLD = 200
+local CAMERA_KEEP_CHARACTER_CENTERED = "CameraKeepCharacterCentered"
+local CAMERA_REDUCE_UNEXPECTED_MOVEMENT = "CameraReduceUnexpectedMovement"
+local ACCESSIBILITY_TEMPORARY_TYPE = CVarUtil.Enum.TemporaryType.ManualOrLogout
 
 local DefaultShoulderOffsetDef = {
     BeginDuration = 2.5,
@@ -101,14 +109,30 @@ CameraEffects.Enum = {
         HeadMovementStrength             = "test_cameraHeadMovementStrength",
         FocusInteractTarget              = "test_cameraTargetFocusInteractEnable",
         FocusInteractTargetPitchStrength = "test_cameraTargetFocusInteractStrengthPitch",
-        FocusInteractTargetYawStrength   = "test_cameraTargetFocusInteractStrengthYaw",
-        CameraKeepCharacterCentered      = "CameraKeepCharacterCentered",
-        CameraReduceUnexpectedMovement   = "CameraReduceUnexpectedMovement"
+        FocusInteractTargetYawStrength   = "test_cameraTargetFocusInteractStrengthYaw"
     }
 }
 
 CameraEffects.Presets = {
-    [env.Enum.CameraEffectsPreset.Full]     = {
+    [env.Enum.CameraEffectsPreset.Cinematic] = {
+        [CameraEffects.Enum.Effects.Zoom]                             = 5,
+        [CameraEffects.Enum.Effects.ShowVignette]                     = true,
+        [CameraEffects.Enum.Effects.PitchLimit]                       = 15,
+        [CameraEffects.Enum.Effects.Fov]                              = 60,
+        [CameraEffects.Enum.Effects.Pan]                              = 0.005,
+        [CameraEffects.Enum.Effects.ShoulderOffset]                   = 1.5,
+        [CameraEffects.Enum.Effects.ShoulderOffsetDef]                = {
+            [CameraEffects.Enum.Effects.ShoulderOffsetDef.BeginDuration] = 2.5,
+            [CameraEffects.Enum.Effects.ShoulderOffsetDef.BeginEasing]   = UIAnim.Enum.Easing.SineOut,
+            [CameraEffects.Enum.Effects.ShoulderOffsetDef.EndDuration]   = 1.5,
+            [CameraEffects.Enum.Effects.ShoulderOffsetDef.EndEasing]     = UIAnim.Enum.Easing.SineOut
+        },
+        [CameraEffects.Enum.Effects.HeadMovementStrength]             = 1,
+        [CameraEffects.Enum.Effects.FocusInteractTarget]              = true,
+        [CameraEffects.Enum.Effects.FocusInteractTargetPitchStrength] = 0.75,
+        [CameraEffects.Enum.Effects.FocusInteractTargetYawStrength]   = 0.75
+    },
+    [env.Enum.CameraEffectsPreset.Full]      = {
         [CameraEffects.Enum.Effects.Zoom]                             = 5,
         [CameraEffects.Enum.Effects.ShowVignette]                     = true,
         [CameraEffects.Enum.Effects.PitchLimit]                       = 15,
@@ -126,7 +150,7 @@ CameraEffects.Presets = {
         [CameraEffects.Enum.Effects.FocusInteractTargetPitchStrength] = 0.5,
         [CameraEffects.Enum.Effects.FocusInteractTargetYawStrength]   = 0.5
     },
-    [env.Enum.CameraEffectsPreset.Balanced] = {
+    [env.Enum.CameraEffectsPreset.Balanced]  = {
         [CameraEffects.Enum.Effects.Zoom]                             = nil,
         [CameraEffects.Enum.Effects.ShowVignette]                     = true,
         [CameraEffects.Enum.Effects.PitchLimit]                       = nil,
@@ -146,51 +170,36 @@ CameraEffects.Presets = {
     }
 }
 
-CameraEffects.Enabled = false
 CameraEffects.SessionOptions = {}
 local isSessionActive = false
 
 
-if GameEvent and GameEvent.UnregisterInternalEvent then GameEvent.UnregisterInternalEvent("EXPERIMENTAL_CVAR_CONFIRMATION_NEEDED") end
-CVarUtil.SetCVar(CameraEffects.Enum.Effects.CameraKeepCharacterCentered, false, CVarUtil.Enum.TemporaryType.UntilLogout)
-CVarUtil.SetCVar(CameraEffects.Enum.Effects.CameraReduceUnexpectedMovement, false, CVarUtil.Enum.TemporaryType.UntilLogout)
-
 --Fix invalid camera view preventing shoulder offset from working
 local validCameraViews = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true }
-if not validCameraViews[tonumber(GetCVar("cameraView"))] then SetCVar("cameraView", GetCVarDefault("cameraView")) end
 
 
-function CameraEffects.LoadOptions()
-    if isSessionActive then return end
-
-    local preset = Config.DBGlobal:GetVariable("CameraEffectsPreset")
-    CameraEffects.Enabled = preset ~= env.Enum.CameraEffectsPreset.None
-
+local function LoadOptions()
+    local preset = Config.GetEffectsVariable("CameraEffectsPreset")
     wipe(CameraEffects.SessionOptions)
+    if preset == env.Enum.CameraEffectsPreset.None then return false end
 
     if preset == env.Enum.CameraEffectsPreset.Custom then
         for effectName, effect in pairs(CameraEffects.Enum.Effects) do
-            local enabled = Config.DBGlobal:GetVariable("CameraEffects_" .. effectName .. "Enabled")
+            local enabled = Config.GetEffectsVariable("CameraEffects_" .. effectName .. "Enabled")
             if enabled or effectName == "ShowVignette" or effectName == "FocusInteractTarget" then
-                CameraEffects.SessionOptions[effect] = Config.DBGlobal:GetVariable("CameraEffects_" .. effectName)
+                CameraEffects.SessionOptions[effect] = Config.GetEffectsVariable("CameraEffects_" .. effectName)
             end
         end
-        return
+        return true
     end
 
     local options = CameraEffects.Presets[preset]
-    if not options then return end
+    if not options then return false end
 
     for effect, value in pairs(options) do
         CameraEffects.SessionOptions[effect] = value
     end
-end
-
-CallbackRegistry.Add("Preload.DatabaseReady", CameraEffects.LoadOptions)
-SavedVariables.OnChange("LorewalkerDB_Global", "CameraEffectsPreset", CameraEffects.LoadOptions)
-for effectName in pairs(CameraEffects.Enum.Effects) do
-    SavedVariables.OnChange("LorewalkerDB_Global", "CameraEffects_" .. effectName, CameraEffects.LoadOptions)
-    SavedVariables.OnChange("LorewalkerDB_Global", "CameraEffects_" .. effectName .. "Enabled", CameraEffects.LoadOptions)
+    return true
 end
 
 
@@ -421,8 +430,7 @@ local function GetShoulderOffsetRestoreDelay()
 end
 
 ShoulderOffsetStartTimer:SetAction(function()
-    if not isSessionActive then return end
-    if not CameraEffects.Enabled or InCombatLockdown() or not LWDialogFrame:IsShown() then return end
+    if not isSessionActive or InCombatLockdown() or not LWDialogFrame:IsShown() then return end
 
     local currentSessionID = sessionID
     local targetOffset = ShoulderOffsetUtil:GetShoulderOffsetForZoom(CameraEffects.SessionOptions[CameraEffects.Enum.Effects.Zoom] or GetCameraZoom())
@@ -447,7 +455,7 @@ end)
 function ShoulderOffsetUtil:OnDialogFrameShow()
     ShoulderOffsetStartTimer:Stop()
     ShoulderOffsetRestoreTimer:Stop()
-    if not isSessionActive or not CameraEffects.Enabled or not CameraEffects.SessionOptions[CameraEffects.Enum.Effects.ShoulderOffset] then return end
+    if not isSessionActive or not CameraEffects.SessionOptions[CameraEffects.Enum.Effects.ShoulderOffset] then return end
     if self.sessionID == sessionID then return end
     ShoulderOffsetStartTimer:Start(0)
 end
@@ -553,13 +561,21 @@ function CameraEffects.OnSkyridingStarted()
 end
 
 function CameraEffects.OnSessionBegin()
-    if not CameraEffects.Enabled or isSessionActive or InCombatLockdown() then return end
+    if isSessionActive or InCombatLockdown() or not LoadOptions() then return end
     isSessionActive = true
     sessionID = sessionID + 1
 
     CameraUtil:CancelInstances()
     CameraUtil:CaptureSnapshot()
     disableFov = CameraUtil.isSkyriding
+
+    if GameEvent and GameEvent.UnregisterInternalEvent then GameEvent.UnregisterInternalEvent("EXPERIMENTAL_CVAR_CONFIRMATION_NEEDED") end
+    CVarUtil.SetCVar(CAMERA_KEEP_CHARACTER_CENTERED, false, ACCESSIBILITY_TEMPORARY_TYPE)
+    CVarUtil.SetCVar(CAMERA_REDUCE_UNEXPECTED_MOVEMENT, false, ACCESSIBILITY_TEMPORARY_TYPE)
+
+    if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.ShoulderOffset] and not validCameraViews[tonumber(GetCVar("cameraView"))] then
+        SetCVar("cameraView", GetCVarDefault("cameraView"))
+    end
 
     if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.PitchLimit] then
         CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.PitchLimit, 88, CameraEffects.SessionOptions[CameraEffects.Enum.Effects.PitchLimit], 1.75, UIAnim.Enum.Easing.SineInOut)
@@ -589,7 +605,7 @@ function CameraEffects.OnSessionBegin()
     CameraUtil:Pan(CameraEffects.SessionOptions[CameraEffects.Enum.Effects.Pan])
 end
 
-function CameraEffects.OnSessionEnd()
+local function EndSession(instant)
     if not isSessionActive then return end
     isSessionActive = false
     sessionID = sessionID + 1
@@ -599,23 +615,27 @@ function CameraEffects.OnSessionEnd()
     ShoulderOffsetUtil:Stop()
     CameraUtil:StopPan()
     CameraUtil:CancelInstances()
+    CVarUtil.ResetTemporaryCVar(ACCESSIBILITY_TEMPORARY_TYPE, CAMERA_KEEP_CHARACTER_CENTERED)
+    CVarUtil.ResetTemporaryCVar(ACCESSIBILITY_TEMPORARY_TYPE, CAMERA_REDUCE_UNEXPECTED_MOVEMENT)
+
+    local duration = instant and 0 or 1.5
 
     if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.FocusInteractTarget] then
         SetCVar(CameraEffects.Enum.Effects.FocusInteractTarget, CameraUtil.Snapshot[CameraEffects.Enum.Effects.FocusInteractTarget])
         if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.FocusInteractTargetPitchStrength] then
-            CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.FocusInteractTargetPitchStrength, nil, CameraUtil.Snapshot[CameraEffects.Enum.Effects.FocusInteractTargetPitchStrength], 1.5, UIAnim.Enum.Easing.SineInOut)
+            CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.FocusInteractTargetPitchStrength, nil, CameraUtil.Snapshot[CameraEffects.Enum.Effects.FocusInteractTargetPitchStrength], duration, UIAnim.Enum.Easing.SineInOut)
         end
         if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.FocusInteractTargetYawStrength] then
-            CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.FocusInteractTargetYawStrength, nil, CameraUtil.Snapshot[CameraEffects.Enum.Effects.FocusInteractTargetYawStrength], 1.5, UIAnim.Enum.Easing.SineInOut)
+            CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.FocusInteractTargetYawStrength, nil, CameraUtil.Snapshot[CameraEffects.Enum.Effects.FocusInteractTargetYawStrength], duration, UIAnim.Enum.Easing.SineInOut)
         end
     end
     if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.ShowVignette] then
-        LWVignette:FadeOut()
+        LWVignette:FadeOut(instant)
     end
     if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.ShoulderOffset] then
         local restoreSessionID = sessionID
         local originalShoulderOffset = CameraUtil.Snapshot[CameraEffects.Enum.Effects.ShoulderOffset]
-        local duration = ShoulderOffsetUtil:GetShoulderOffsetDefValue("EndDuration")
+        local duration = instant and 0 or ShoulderOffsetUtil:GetShoulderOffsetDefValue("EndDuration")
         local easing = ShoulderOffsetUtil:GetShoulderOffsetDefValue("EndEasing")
         CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.ShoulderOffset, nil, originalShoulderOffset, duration, easing, function(cvar)
             if isSessionActive or restoreSessionID ~= sessionID then return end
@@ -623,22 +643,35 @@ function CameraEffects.OnSessionEnd()
         end)
     end
     if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.Fov] and not disableFov then
-        CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.Fov, nil, CameraUtil.Snapshot[CameraEffects.Enum.Effects.Fov], 1.5, UIAnim.Enum.Easing.SineInOut)
+        CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.Fov, nil, CameraUtil.Snapshot[CameraEffects.Enum.Effects.Fov], duration, UIAnim.Enum.Easing.SineInOut)
     end
     if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.HeadMovementStrength] then
-        CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.HeadMovementStrength, nil, CameraUtil.Snapshot[CameraEffects.Enum.Effects.HeadMovementStrength], 1.5, UIAnim.Enum.Easing.SineInOut)
+        CameraUtil:InterpolateCVar(CameraEffects.Enum.Effects.HeadMovementStrength, nil, CameraUtil.Snapshot[CameraEffects.Enum.Effects.HeadMovementStrength], duration, UIAnim.Enum.Easing.SineInOut)
     end
     if CameraEffects.SessionOptions[CameraEffects.Enum.Effects.Zoom] then
         CameraUtil:Zoom(CameraUtil.Snapshot[CameraEffects.Enum.Effects.Zoom])
     end
 
     CameraUtil:RestorePitchLimit()
-    CameraUtil:ReleaseSnapshotWhenIdle()
-    CameraEffects.LoadOptions()
+    if not instant then CameraUtil:ReleaseSnapshotWhenIdle() end
 end
 
 CallbackRegistry.Add("ControlCenter.SessionBegin", CameraEffects.OnSessionBegin)
-CallbackRegistry.Add("ControlCenter.SessionEnd", CameraEffects.OnSessionEnd)
+CallbackRegistry.Add("ControlCenter.SessionEnd", function() EndSession() end)
+CallbackRegistry.Add("ControlCenter.ModeChanged", function()
+    if isSessionActive then
+        EndSession(true)
+    else
+        LWVignette:FadeOut(true)
+        if CameraUtil.hasSnapshot then
+            CameraUtil:CancelInstances()
+            CameraUtil:RestoreFromSnapshot()
+        end
+    end
+
+    if ControlCenter.IsInSession() then CameraEffects.OnSessionBegin() end
+    if not isSessionActive then CameraUtil:ReleaseSnapshotWhenIdle() end
+end)
 CallbackRegistry.Add("Preload.AddonReady", function()
     LWDialogFrame:HookScript("OnShow", function() ShoulderOffsetUtil:OnDialogFrameShow() end)
     LWDialogFrame:HookScript("OnHide", function() ShoulderOffsetUtil:OnDialogFrameHide() end)

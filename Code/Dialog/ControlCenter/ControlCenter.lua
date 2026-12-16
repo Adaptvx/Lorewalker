@@ -5,6 +5,7 @@ local ControlCenter_Preload = env.modules:Import("@\\Dialog\\ControlCenter\\Prel
 local ControlCenter_ContextIcon = env.modules:Import("@\\Dialog\\ControlCenter\\ContextIcon")
 local ControlCenter_DataProvider = env.modules:Import("@\\Dialog\\ControlCenter\\DataProvider")
 local ControlCenter_Director = env.modules:Import("@\\Dialog\\ControlCenter\\Director")
+local Dialog_TextToSpeech = env.modules:Await("@\\Dialog\\TextToSpeech")
 local ControlCenter = env.modules:New("@\\Dialog\\ControlCenter")
 
 local GetCampaignInfo = C_CampaignInfo and C_CampaignInfo.GetCampaignInfo
@@ -155,7 +156,16 @@ do --General
 end
 
 do --Gossip
-    function ControlCenter.SelectGossipOption(optionType, optionKey)
+    local function GetGossipOptionText(optionKey)
+        local gossipInfo = ControlCenter.gossipInfo
+        if not gossipInfo then return end
+
+        for _, option in ipairs(gossipInfo.gossipOptions) do
+            if option.optionKey == optionKey then return option.name end
+        end
+    end
+
+    local function SelectGossipOption(optionType, optionKey)
         local sessionType = ControlCenter_Director.gossipSessionType
         local isGossip = sessionType == ControlCenter_Preload.Enum.SessionType.Gossip
         local isGreeting = sessionType == ControlCenter_Preload.Enum.SessionType.GossipGreeting
@@ -179,6 +189,26 @@ do --Gossip
         elseif optionType == ControlCenter_Preload.Enum.OptionType.Gossip then
             ControlCenter_Director.SelectGossipOption(optionKey)
             SetGossipQuest(false)
+        end
+    end
+
+    function ControlCenter.SelectGossipOption(optionType, optionKey)
+        local sessionType = ControlCenter.GetGossipSessionType()
+        if not sessionType or Dialog_TextToSpeech.IsPlayerVoicePlaying() then return end
+        if optionType ~= ControlCenter_Preload.Enum.OptionType.Gossip then
+            SelectGossipOption(optionType, optionKey)
+            return
+        end
+
+        local text = GetGossipOptionText(optionKey)
+        local function SelectIfCurrent()
+            if ControlCenter.GetGossipSessionType() == sessionType and GetGossipOptionText(optionKey) == text then
+                SelectGossipOption(optionType, optionKey)
+            end
+        end
+
+        if not Dialog_TextToSpeech.PlayPlayerVoice(optionType, optionKey, text, SelectIfCurrent) then
+            SelectGossipOption(optionType, optionKey)
         end
     end
 end
